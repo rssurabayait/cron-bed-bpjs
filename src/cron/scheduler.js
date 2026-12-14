@@ -15,8 +15,21 @@ const initScheduledJobs = () => {
   logger.info(`Scheduler initialized. Pattern: [${scheduleTime}] Timezone: [${timezone}]`);
 
   cron.schedule(scheduleTime, async () => {
-    logger.info('⏰ Triggering Scheduled Bed Sync...');
-    await syncController.runSync();
+    // Tanpa try/catch, error dari runSync hanya tercatat oleh node-cron
+    // dan tidak pernah terlihat di log aplikasi / notifikasi.
+    try {
+      logger.info('⏰ Triggering Scheduled Bed Sync...');
+      await syncController.runSync();
+    } catch (err) {
+      logger.error(`Scheduled sync gagal: ${err.message}`);
+      logger.error(err.stack || '');
+      try {
+        const notifier = require('../utils/notifier');
+        await notifier.sendTelegram('Scheduled sync gagal: ' + err.message);
+      } catch (notifyErr) {
+        logger.error(`Gagal mengirim notifikasi: ${notifyErr.message}`);
+      }
+    }
   }, {
     scheduled: true,
     timezone: timezone

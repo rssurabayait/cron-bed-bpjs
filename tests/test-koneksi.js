@@ -1,11 +1,12 @@
-require('dotenv').config();
+const path = require('path');
+require('dotenv').config({ path: path.join(__dirname, '../.env') });
 const crypto = require('crypto');
 const axios = require('axios');
+const logger = require('../src/utils/logger');
 
 async function testConnection() {
-  console.log("🔍 SEDANG MENGECEK KONEKSI KE BPJS...");
-
   const baseUrl = process.env.BPJS_BASE_URL;
+  // ... rest of the code
   const consId = process.env.BPJS_CONS_ID;
   const secretKey = process.env.BPJS_SECRET_KEY;
   const userKey = process.env.BPJS_USER_KEY;
@@ -27,24 +28,20 @@ async function testConnection() {
   };
 
   const fullUrl = `${baseUrl}/aplicaresws/rest/bed/read/${ppk}/1/100`;
-  console.log(`URL: ${fullUrl}`);
-  console.log(`Headers:`, headers);
 
   try {
     const response = await axios.get(fullUrl, { headers });
-    console.log("\n✅ BERHASIL! (200 OK)");
-    console.log("Data diterima:", JSON.stringify(response.data).substring(0, 100) + "...");
+    logger.info(`Response Status: ${response.status}`);
+    logger.info(`Response Data: ${JSON.stringify(response.data)}`);
   } catch (error) {
-    console.log("\n❌ GAGAL");
     if (error.response) {
-      console.log(`Status: ${error.response.status}`);
-      console.log(`Response:`, JSON.stringify(error.response.data));
-
       if (error.response.status === 401) {
-        console.log("\n💡 ANALISA: URL Benar, tapi ConsID/SecretKey SALAH untuk server ini.");
+        logger.error('Unauthorized: Check your credentials (consId, secretKey, userKey)');
       }
+      logger.error(`Error Status: ${error.response.status}`);
+      logger.error(`Error Data: ${JSON.stringify(error.response.data)}`);
     } else {
-      console.log(`Error: ${error.message}`);
+      logger.error(`Error: ${error.message}`);
     }
   }
 }

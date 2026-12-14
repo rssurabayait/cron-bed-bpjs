@@ -23,6 +23,11 @@ module.exports = {
     userKey: process.env.BPJS_USER_KEY,
     kodePpk: process.env.BPJS_KODE_PPK,
   },
+  sirs: {
+    baseUrl: process.env.SIRS_BASE_URL,
+    rsId: process.env.SIRS_RS_ID,
+    password: process.env.SIRS_PASSWORD
+  },
   telegram: {
     botToken: process.env.TELEGRAM_BOT_TOKEN,
     chatId: process.env.TELEGRAM_CHAT_ID

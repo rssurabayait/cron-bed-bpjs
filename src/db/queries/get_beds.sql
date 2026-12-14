@@ -1,86 +1,125 @@
-SELECT
-    KODEKELAS,
-    KODERUANG,
-    NAMARUANG,
-    SUM(KAPASITAS) AS KAPASITAS,
-    SUM(TERSEDIA) AS TERSEDIA,
-    SUM(KOSONGMALE) AS TERSEDIAPRIA,
-    SUM(KOSONGFEMALE) AS TERSEDIAWANITA,
-    SUM(KOSONGMALE) + SUM(KOSONGFEMALE) AS TERSEDIAPRIAWANITA
-FROM (
+WITH
+    TUB_LAST AS (
         SELECT
-            MRRSAS_KODE_BPJS AS KODEKELAS, MSR_KODE AS KODERUANG, MSR_NAMA AS NAMARUANG, SUM((PAKAI + KOSONG)) AS KAPASITAS, SUM(KOSONG) AS TERSEDIA, CASE
-                WHEN MKRWT_GENDER = 'L' THEN SUM(KOSONG)
-                ELSE 0
-            END AS KOSONGMALE, CASE
-                WHEN MKRWT_GENDER = 'P' THEN SUM(KOSONG)
-                ELSE 0
-            END AS KOSONGFEMALE, SUM(WAITING) AS WAITING
+            mst_bed_rwt_mbrwt_kode,
+            tmb_status_pakai,
+            tmb_lastupdate
         FROM (
-                SELECT DISTINCT
-                    A.MBRWT_KODE, C.MSR_KODE, C.MSR_NAMA, B.MKRWT_NAMA, B.REF_KELAS_RLKS_KODE, B.MKRWT_GENDER, CASE
-                        WHEN C.MSR_KODE IN ('020703', '021102') THEN 'HCU'
-                        WHEN C.MSR_KODE = '020802' THEN 'SAL'
-                        WHEN C.MSR_KODE = '020901' THEN 'ICU'
-                        WHEN C.MSR_KODE = '021001' THEN 'PIC'
-                        WHEN C.MSR_KODE = '021002' THEN 'ISO'
-                        WHEN C.MSR_KODE = '021003' THEN 'NIC'
-                        WHEN C.MSR_KODE = '021101' THEN 'ICC'
-                        ELSE NVL (F.MRRSAS_KODE_BPJS, 'NON')
-                    END AS MRRSAS_KODE_BPJS, B.MST_SMF_MSMF_KODE, CASE
-                        WHEN D.TMB_STATUS_PAKAI IN ('1', '2', '3', '4')
-                        AND NVL (A.MBRWT_ISAKTIF, '0') = '1' THEN 1
-                        ELSE 0
-                    END AS PAKAI, CASE
-                        WHEN NVL (D.TMB_STATUS_PAKAI, '0') = '0'
-                        AND NVL (A.MBRWT_ISAKTIF, '0') = '1' THEN 1
-                        ELSE 0
-                    END AS KOSONG, CASE
-                        WHEN J.TRSV_ID IS NOT NULL THEN 1
-                        ELSE 0
-                    END AS WAITING, NVL (B.MKRWT_KET_KAMAR, '-') AS RRAWAT, CASE
-                        WHEN (
-                            A.MBRWT_ISAKTIF = 0
-                            AND A.REF_STATUS_INAKTIF_RSIN_KODE IN ('0', '1')
-                        )
-                        AND NVL (A.MBRWT_ISAKTIF, '0') = '1' THEN 1
-                        ELSE 0
-                    END AS INVALID, CASE
-                        WHEN (
-                            E.RKLS_KODE = '00'
-                            AND C.REF_FUNGSI_RUANG_RFR_KODE != 2
-                        )
-                        AND NVL (A.MBRWT_ISAKTIF, '0') = '1' THEN 1
-                        ELSE 0
-                    END AS NONRUANG
-                FROM
-                    MST_BED_RWT A
-                    INNER JOIN MST_KAMAR_RAWAT B ON A.MST_KAMAR_RAWAT_MKRWT_KODE = B.MKRWT_KODE
-                    AND B.MKRWT_ISAKTIF = '1'
-                    RIGHT JOIN MST_RUANG C ON C.MSR_KODE = B.MST_RUANG_MSR_KODE
-                    AND C.MSR_ISAKTIF = '1'
-                    LEFT JOIN TRANS_UPDATE_BED D ON D.MST_BED_RWT_MBRWT_KODE = A.MBRWT_KODE
-                    INNER JOIN REF_KELAS E ON E.RKLS_KODE = B.REF_KELAS_RLKS_KODE
-                    LEFT JOIN MAP_KELAS_RAWAT_RS_ASKES F ON F.REF_KELAS_RKLS_KODE = E.RKLS_KODE
-                    OR F.REF_KELAS_RKLS_KODE = E.RKLS_PARENT
-                    LEFT JOIN TRANS_KUNJ_PASIEN H ON D.TMB_NOREG = H.TKPAS_NOREG
-                    LEFT JOIN MST_PASIEN I ON I.MPAS_NORM = H.TKPAS_NOMR
-                    LEFT JOIN TRANS_RESERVASI J ON J.MST_RUANG_MSR_KODE = C.MSR_KODE
-                    AND J.REF_KELAS_RKLS_KODE = E.RKLS_KODE
-                    AND NVL (J.TRSV_ISBATAL, 0) = 0
-                    AND J.TRSV_IS_VERIF IN ('0', '1')
-                    AND J.REF_CR_RESERVASI_RCR_KODE IN ('01', '02', '03')
-                WHERE
-                    1 = 1
-                    AND C.REF_FUNGSI_RUANG_RFR_KODE IN ('1', '2', '3')
+                SELECT t.mst_bed_rwt_mbrwt_kode, t.tmb_status_pakai, t.tmb_lastupdate, ROW_NUMBER() OVER (
+                        PARTITION BY
+                            t.mst_bed_rwt_mbrwt_kode
+                        ORDER BY t.tmb_lastupdate DESC NULLS LAST
+                    ) rn
+                FROM trans_update_bed t
             )
         WHERE
-            INVALID != 1
-            AND NONRUANG != 1
+            rn = 1
+    ),
+    Q AS (
+        SELECT
+            MKR.MST_RUANG_MSR_KODE AS koderuang,
+            RKLS.RKLS_NAMA AS namakelas,
+            MR.MSR_NAMA AS namaruang,
+            COUNT(MBR.MBRWT_KODE) AS kapasitas,
+            COUNT(
+                CASE
+                    WHEN NVL (TUB.TMB_STATUS_PAKAI, 0) IN (0, 2)
+                    AND MBR.REF_STATUS_INAKTIF_RSIN_KODE = '0'
+                    AND NVL(MKR.MKRWT_GENDER, 'X') NOT IN('L', 'P') THEN 1
+                END
+            ) AS tersediapriawanita,
+            COUNT(
+                CASE
+                    WHEN NVL (TUB.TMB_STATUS_PAKAI, 0) IN (0, 2)
+                    AND MBR.REF_STATUS_INAKTIF_RSIN_KODE = '0'
+                    AND MKR.MKRWT_GENDER = 'L' THEN 1
+                END
+            ) AS tersediapria,
+            COUNT(
+                CASE
+                    WHEN NVL (TUB.TMB_STATUS_PAKAI, 0) IN (0, 2)
+                    AND MBR.REF_STATUS_INAKTIF_RSIN_KODE = '0'
+                    AND MKR.MKRWT_GENDER = 'P' THEN 1
+                END
+            ) AS tersediawanita,
+            COUNT(
+                CASE
+                    WHEN NVL (TUB.TMB_STATUS_PAKAI, 0) IN (0, 2)
+                    AND MBR.REF_STATUS_INAKTIF_RSIN_KODE = '0' THEN 1
+                END
+            ) AS tersedia,
+            TO_CHAR (
+                MAX(TUB.TMB_LASTUPDATE),
+                'DD Mon YYYY HH24:MI',
+                'NLS_DATE_LANGUAGE=ENGLISH'
+            ) AS lastupdate,
+            (
+                (
+                    CAST(
+                        MAX(TUB.TMB_LASTUPDATE) AS DATE
+                    ) - DATE '1970-01-01'
+                ) * 86400 * 1000
+            ) AS last_update,
+            CASE
+                WHEN MKR.MST_RUANG_MSR_KODE IN ('020111', '020703', '021102') OR UPPER(RKLS.RKLS_NAMA) LIKE '%HCU%' THEN 'HCU'
+                WHEN MKR.MST_RUANG_MSR_KODE IN ('020106', '020110', '020901') OR UPPER(RKLS.RKLS_NAMA) = 'KELAS ICU' THEN 'ICU'
+                WHEN MKR.MST_RUANG_MSR_KODE IN ('020112', '020501', '021101') OR UPPER(RKLS.RKLS_NAMA) LIKE '%ICVCU%' OR UPPER(RKLS.RKLS_NAMA) LIKE '%ICCU%' THEN 'ICC'
+                WHEN MKR.MST_RUANG_MSR_KODE IN ('020109') AND UPPER(RKLS.RKLS_NAMA) LIKE '%NICU%' THEN 'NIC'
+                WHEN MKR.MST_RUANG_MSR_KODE IN ('020109') AND UPPER(RKLS.RKLS_NAMA) LIKE '%PICU%' THEN 'PIC'
+                WHEN MKR.MST_RUANG_MSR_KODE IN ('020109', '021003') THEN 'NIC'
+                WHEN MKR.MST_RUANG_MSR_KODE IN ('021001') THEN 'PIC'
+                WHEN MKR.MST_RUANG_MSR_KODE IN ('020102', '020301', '021002') 
+                     OR (MKR.MST_RUANG_MSR_KODE = '020306' AND MKR.REF_KELAS_RLKS_KODE = '85')
+                     OR UPPER(MR.MSR_NAMA) LIKE '%ISOLASI%' THEN 'ISO'
+                WHEN MKR.MST_RUANG_MSR_KODE = '020802' THEN 'SAL'
+                ELSE NVL (MKRRA.MRRSAS_KODE_BPJS, 'NON')
+            END AS kodekelas
+        FROM
+            MST_BED_RWT MBR
+            JOIN MST_KAMAR_RAWAT MKR ON MKR.MKRWT_KODE = MBR.MST_KAMAR_RAWAT_MKRWT_KODE
+            JOIN MST_RUANG MR ON MR.MSR_KODE = MKR.MST_RUANG_MSR_KODE
+            LEFT JOIN REF_KELAS RKLS ON RKLS.RKLS_KODE = MKR.REF_KELAS_RLKS_KODE
+            LEFT JOIN MAP_KELAS_RAWAT_RS_ASKES MKRRA ON MKRRA.REF_KELAS_RKLS_KODE = RKLS.RKLS_KODE
+            LEFT JOIN TUB_LAST TUB ON TUB.MST_BED_RWT_MBRWT_KODE = MBR.MBRWT_KODE
+        WHERE
+            MBR.MBRWT_ISAKTIF = '1'
+            AND MKR.MKRWT_ISAKTIF = '1'
+            AND MR.MSR_ISAKTIF = '1'
         GROUP BY
-            MRRSAS_KODE_BPJS, MKRWT_GENDER, MSR_KODE, MSR_NAMA
+            MKR.MST_RUANG_MSR_KODE,
+            RKLS.RKLS_NAMA,
+            MR.MSR_NAMA,
+            MKR.REF_KELAS_RLKS_KODE,
+            MKRRA.MRRSAS_KODE_BPJS,
+            CASE
+                WHEN MKR.MST_RUANG_MSR_KODE IN ('020111', '020703', '021102') OR UPPER(RKLS.RKLS_NAMA) LIKE '%HCU%' THEN 'HCU'
+                WHEN MKR.MST_RUANG_MSR_KODE IN ('020106', '020110', '020901') OR UPPER(RKLS.RKLS_NAMA) = 'KELAS ICU' THEN 'ICU'
+                WHEN MKR.MST_RUANG_MSR_KODE IN ('020112', '020501', '021101') OR UPPER(RKLS.RKLS_NAMA) LIKE '%ICVCU%' OR UPPER(RKLS.RKLS_NAMA) LIKE '%ICCU%' THEN 'ICC'
+                WHEN MKR.MST_RUANG_MSR_KODE IN ('020109') AND UPPER(RKLS.RKLS_NAMA) LIKE '%NICU%' THEN 'NIC'
+                WHEN MKR.MST_RUANG_MSR_KODE IN ('020109') AND UPPER(RKLS.RKLS_NAMA) LIKE '%PICU%' THEN 'PIC'
+                WHEN MKR.MST_RUANG_MSR_KODE IN ('020109', '021003') THEN 'NIC'
+                WHEN MKR.MST_RUANG_MSR_KODE IN ('021001') THEN 'PIC'
+                WHEN MKR.MST_RUANG_MSR_KODE IN ('020102', '020301', '021002') 
+                     OR (MKR.MST_RUANG_MSR_KODE = '020306' AND MKR.REF_KELAS_RLKS_KODE = '85')
+                     OR UPPER(MR.MSR_NAMA) LIKE '%ISOLASI%' THEN 'ISO'
+                WHEN MKR.MST_RUANG_MSR_KODE = '020802' THEN 'SAL'
+                ELSE NVL (MKRRA.MRRSAS_KODE_BPJS, 'NON')
+            END
     )
-GROUP BY
-    KODEKELAS,
-    KODERUANG,
-    NAMARUANG
+SELECT
+    ROW_NUMBER() OVER (
+        ORDER BY namaruang
+    ) AS rownumber,
+    koderuang,
+    namakelas,
+    namaruang,
+    kapasitas,
+    tersediapriawanita,
+    tersediapria,
+    tersediawanita,
+    tersedia,
+    lastupdate,
+    last_update,
+    kodekelas
+FROM Q
+ORDER BY rownumber

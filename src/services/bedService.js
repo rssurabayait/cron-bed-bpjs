@@ -16,8 +16,20 @@ const getLocalBeds = async () => {
   try {
     const rows = await db.execute(QUERY_BEDS);
 
+    if (!Array.isArray(rows) || rows.length === 0) {
+      // Jangan langsung return []: pemanggil bisa salah mengira 'tidak ada bed'
+      // lalu menghapus data remote. Lempar error agar jelas.
+      throw new Error('Query bed mengembalikan 0 baris — periksa query/skema Oracle');
+    }
+
     return rows.map(row => {
-      const cleanInt = (val) => Math.max(0, parseInt(val || 0));
+      // PENTING: parseInt('abc') = NaN, dan Math.max(0, NaN) = NaN.
+      // NaN akan membuat total kapasitas NaN -> perbandingan selalu 'tidak sama'
+      // -> memicu FULL RESET (hapus semua data BPJS). Jadi wajib dijaga di sini.
+      const cleanInt = (val) => {
+        const n = parseInt(String(val === null || val === undefined ? '' : val).trim(), 10);
+        return Number.isFinite(n) && n > 0 ? n : 0;
+      };
 
       return {
         kodekelas: row.KODEKELAS,
